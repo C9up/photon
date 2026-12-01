@@ -151,8 +151,11 @@ export type { PhotonAdapterHandle } from "./adapters/types.js";
  * updates. `hydrate()` is this with one of photon's bundled adapters.
  */
 export { type BootPageOptions, bootPage } from "./boot.js";
-/** The client's errors, one class per code, to test with `instanceof`. */
-export * as errors from "./errors.js";
+
+// Not `export * as errors from`: React Native's Babel preset (what Metro runs
+// over node_modules) does not transform an export namespace, and the bundle fails.
+import * as errors from "./errors.js";
+
 /** Where the router runs: the browser by default, an app's host through `bootPage({ host })`. */
 export { browserHost, type PhotonEvent, type PhotonHost } from "./host.js";
 export {
@@ -189,6 +192,8 @@ export {
 	setRoutes,
 	urlFor,
 } from "./routes.js";
+/** The client's errors, one class per code, to test with `instanceof`. */
+export { errors };
 
 /**
  * Boot the client: parse the SSR-embedded page-data, dispatch to the right

@@ -1,4 +1,5 @@
 import { Exception } from "@c9up/flare";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { errors } from "../../src/index.js";
 import {
@@ -81,5 +82,18 @@ describe("photon > errors", () => {
 		// The compile-time error IS the assertion; vitest's typecheck mode
 		// surfaces the missing-error as a test failure if the union widens.
 		photonErrorClass("PHOTON_BOGUS");
+	});
+});
+
+describe("errors export", () => {
+	it("is exported without an export namespace, which Metro's Babel preset does not compile", () => {
+		// From the package root, where vitest runs: Vite rewrites
+		// `new URL(…, import.meta.url)` into an asset URL.
+		const sources = ts.sys.readDirectory(ts.sys.resolvePath("src"), [".ts"]);
+		expect(sources.length).toBeGreaterThan(0);
+		const offenders = sources.filter((file) =>
+			/^\s*export\s*\*\s*as\s/m.test(ts.sys.readFile(file) ?? ""),
+		);
+		expect(offenders).toEqual([]);
 	});
 });

@@ -7,7 +7,11 @@
 
 export type { PhotonAdapterHandle } from "./adapters/types.js";
 export { type BootPageOptions, bootPage } from "./boot.js";
-export * as errors from "./errors.js";
+
+// Not `export * as errors from`: React Native's Babel preset (what Metro runs
+// over node_modules) does not transform an export namespace, and the bundle fails.
+import * as errors from "./errors.js";
+
 export { browserHost, type PhotonEvent, type PhotonHost } from "./host.js";
 export type { PhotonPageData } from "./hydrate.js";
 export type {
@@ -31,3 +35,4 @@ export {
 	setRoutes,
 	urlFor,
 } from "./routes.js";
+export { errors };
