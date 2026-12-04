@@ -512,10 +512,7 @@ describe("photon/client > router — popstate", () => {
 			url: "/initial",
 			framework: "react" as const,
 		};
-		const event = new PopStateEvent("popstate", {
-			state: { photonData: popPageData },
-		});
-		window.dispatchEvent(event);
+		await goBackTo({ photonData: popPageData });
 		await new Promise((r) => setTimeout(r, 0));
 		await new Promise((r) => setTimeout(r, 0));
 
@@ -538,8 +535,7 @@ describe("photon/client > router — popstate", () => {
 			},
 		});
 
-		const event = new PopStateEvent("popstate", { state: null });
-		window.dispatchEvent(event);
+		await goBackTo(null);
 		await new Promise((r) => setTimeout(r, 0));
 
 		expect(reloadSpy).toHaveBeenCalledTimes(1);
@@ -549,7 +545,35 @@ describe("photon/client > router — popstate", () => {
 			value: originalLocation,
 		});
 	});
+
+	it("leaves the page alone on a popstate a script dispatched, as aurora's navigate() does", async () => {
+		const state = await bootHydratedReactPage("/journey");
+		const { reload, restore } = spyOnReload();
+		try {
+			history.pushState({}, "", "/journey?step=2");
+			window.dispatchEvent(new PopStateEvent("popstate", { state: {} }));
+			await new Promise((r) => setTimeout(r, 0));
+			await new Promise((r) => setTimeout(r, 0));
+			expect(reload).not.toHaveBeenCalled();
+			expect(state.reactRender).not.toHaveBeenCalled();
+		} finally {
+			restore();
+		}
+	});
 });
+
+/**
+ * The browser's back button onto an entry holding `state`: a real traversal,
+ * whose `popstate` the browser fires (a dispatched one is not a traversal).
+ */
+async function goBackTo(state: unknown): Promise<void> {
+	history.pushState(state, "", location.href);
+	history.pushState(null, "", location.href);
+	await new Promise<void>((resolve) => {
+		window.addEventListener("popstate", () => resolve(), { once: true });
+		history.back();
+	});
+}
 
 describe("photon/client > router — review hardenings (HIGH/MED patches)", () => {
 	it("rejects cross-origin pageData.url and ABORTS (never navigates to it)", async () => {
@@ -1011,7 +1035,7 @@ describe("photon/client > router — encrypted history", () => {
 			encryptHistory: true,
 		});
 		const sealed: unknown = history.state;
-		window.dispatchEvent(new PopStateEvent("popstate", { state: sealed }));
+		await goBackTo(sealed);
 		await waitFor(
 			() => state.reactRender.mock.calls.length > 0,
 			"the render from history",
@@ -1031,7 +1055,7 @@ describe("photon/client > router — encrypted history", () => {
 
 		const { reload, restore } = spyOnReload();
 		try {
-			window.dispatchEvent(new PopStateEvent("popstate", { state: sealed }));
+			await goBackTo(sealed);
 			await waitFor(() => reload.mock.calls.length > 0, "the reload");
 			expect(state.reactRender).not.toHaveBeenCalled();
 		} finally {

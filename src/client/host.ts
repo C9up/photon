@@ -90,9 +90,13 @@ export function browserHost(): PhotonHost {
 		memoryHistory: false,
 		listen: (router) => {
 			document.addEventListener("click", (event) => router.click(event));
-			window.addEventListener("popstate", (event) =>
-				router.restore(event.state),
-			);
+			// Only the browser's own back/forward is a history traversal. A
+			// `popstate` a script dispatches (aurora's `navigate()`, any router
+			// telling its listeners the address changed in place) is not: the
+			// page stays as it is.
+			window.addEventListener("popstate", (event) => {
+				if (event.isTrusted) router.restore(event.state);
+			});
 			window.addEventListener("pageshow", (event) => {
 				if (event.persisted) router.resume(history.state);
 			});
