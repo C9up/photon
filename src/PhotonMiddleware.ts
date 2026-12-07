@@ -77,7 +77,10 @@ export function getValidationErrors(
 ): Record<string, unknown> {
 	const raw = flashBagOf(ctx)?.get("inputErrorsBag", {});
 	if (typeof raw !== "object" || raw === null) return {};
-	const errors: Record<string, unknown> = {};
+	// Null prototype: field names come from the validated request, and on a
+	// plain object a field named `__proto__` would replace the bag's prototype
+	// (or vanish) instead of being a field. JSON output is unchanged.
+	const errors: Record<string, unknown> = Object.create(null);
 	for (const [field, messages] of Object.entries(raw)) {
 		if (options?.allMessages === true) {
 			errors[field] = Array.isArray(messages) ? messages : [messages];

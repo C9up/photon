@@ -184,6 +184,56 @@ describe("photon > validation errors", () => {
 		expect(getValidationErrors(withBag("login", {}))).toEqual({});
 	});
 
+	// Field names come from the request: JSON.parse gives `__proto__` as an
+	// own key, the way a parsed body hands it to the validator.
+	const hostileBag = (): unknown =>
+		JSON.parse('{"__proto__":["Bad proto"],"constructor":["Bad ctor"]}');
+
+	it("keeps a field named __proto__ as a field, never as the prototype", () => {
+		const first = getValidationErrors(withFlash(hostileBag()));
+		expect(Object.hasOwn(first, "__proto__")).toBe(true);
+		expect(Reflect.get(first, "__proto__")).toBe("Bad proto");
+		expect(Reflect.get(first, "constructor")).toBe("Bad ctor");
+
+		const all = getValidationErrors(withFlash(hostileBag()), {
+			allMessages: true,
+		});
+		expect(Array.isArray(all)).toBe(false);
+		expect(Reflect.get(all, "__proto__")).toEqual(["Bad proto"]);
+	});
+
+	it("shares a __proto__ field with the page as plain JSON", async () => {
+		const mw = new PhotonMiddleware({
+			framework: "react",
+			entryClient: "resources/app.tsx",
+		});
+		const ctx: PhotonMiddlewareContext = {
+			request: {
+				method: () => "GET",
+				path: () => "/",
+				header: (name) => ({ "x-photon": "true" })[name],
+			},
+		};
+		Reflect.set(ctx, "session", {
+			flashMessages: {
+				get: (path: string, fallback?: unknown) =>
+					path === "inputErrorsBag"
+						? JSON.parse('{"__proto__":["Bad proto"],"email":["Required"]}')
+						: fallback,
+			},
+		});
+		let html = "";
+		await mw.middleware()(ctx, async () => {
+			html = (await ctx.photon?.render("Login", {}))?.html ?? "";
+		});
+		expect(JSON.parse(html).props).toEqual(
+			JSON.parse('{"errors":{"__proto__":"Bad proto","email":"Required"}}'),
+		);
+		expect(html).toContain(
+			'"errors":{"__proto__":"Bad proto","email":"Required"}',
+		);
+	});
+
 	it("shares an empty error set, not an empty bag, through the middleware", async () => {
 		const mw = new PhotonMiddleware({
 			framework: "react",
