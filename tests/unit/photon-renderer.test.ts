@@ -1,6 +1,7 @@
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { ExceptionHandler, HttpContext, type RawRequest } from "@c9up/ream";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { errors } from "../../src/index.js";
 import {
@@ -218,6 +219,43 @@ describe("photon > PhotonRenderer > render() with an SSR module", () => {
 		await expect(r.render("Home", {}, "/")).rejects.toBeInstanceOf(
 			errors.E_PHOTON_SSR_RENDER_FAILED,
 		);
+	});
+
+	it("keeps the SSR error's text out of a production JSON error body", async () => {
+		const secret = "connect ECONNREFUSED 10.0.3.7:5432 user=billing_admin";
+		const original = new Error(secret);
+		const r = new PhotonRenderer(baseConfig);
+		attachSsrModule(r, () => {
+			throw original;
+		});
+		const thrown = await r.render("Home", {}, "/").then(
+			() => undefined,
+			(err: unknown) => err,
+		);
+		expect(thrown).toBeInstanceOf(errors.E_PHOTON_SSR_RENDER_FAILED);
+		// The original is still there for logs and report().
+		expect(thrown instanceof Error ? thrown.cause : undefined).toBe(original);
+
+		// A first visit negotiated as JSON, through ream's production handler.
+		const raw: RawRequest = {
+			method: "GET",
+			path: "/",
+			query: "",
+			headers: { accept: "application/json" },
+			body: "",
+		};
+		const ctx = new HttpContext(
+			"req-1",
+			raw,
+			{},
+			{ pattern: "/", middleware: [] },
+		);
+		await new ExceptionHandler(false).handle(thrown, ctx);
+		expect(ctx.response.getStatus()).toBe(500);
+		const body = ctx.response.getBody();
+		expect(body).toContain("E_PHOTON_SSR_RENDER_FAILED");
+		expect(body).not.toContain("10.0.3.7");
+		expect(body).not.toContain("billing_admin");
 	});
 });
 

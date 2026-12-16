@@ -692,9 +692,12 @@ export class PhotonRenderer {
 			} catch (err) {
 				// Photon's own failure (the entry cannot be loaded) keeps its code.
 				if (isPhotonError(err)) throw err;
-				// Log the real error internally, give generic message to callers
+				// The original stays on `cause`, for logs and `report()` only. `help`
+				// is a fixed hint: ream's ExceptionHandler copies `help` into every
+				// JSON error body, debug or not, so the SSR error's own text (hosts,
+				// users, file paths) must never be put there.
 				throw new E_PHOTON_SSR_RENDER_FAILED("Server-side rendering failed", {
-					help: err instanceof Error ? err.message : String(err),
+					help: "Check the server logs: the error the SSR render threw is this error's cause.",
 					cause: err,
 				});
 			}
