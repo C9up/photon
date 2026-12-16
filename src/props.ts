@@ -543,6 +543,35 @@ export interface RescuedError {
 	readonly error: unknown;
 }
 
+/** What resolving props produces, before it is shaped into a payload. */
+interface Accumulators {
+	readonly out: Record<string, unknown>;
+	readonly deferred: Record<string, string[]>;
+	readonly rescued: string[];
+	readonly rescuedErrors: RescuedError[];
+	readonly merged: string[];
+	readonly deepMerged: string[];
+	readonly prepended: string[];
+	readonly matched: string[];
+	readonly cached: Record<string, OncePropMeta>;
+	readonly cursors: Record<string, ScrollPropMeta>;
+}
+
+function emptyAccumulators(): Accumulators {
+	return {
+		out: {},
+		deferred: {},
+		rescued: [],
+		rescuedErrors: [],
+		merged: [],
+		deepMerged: [],
+		prepended: [],
+		matched: [],
+		cached: {},
+		cursors: {},
+	};
+}
+
 /**
  * Decide which props to send, then resolve them.
  *
@@ -587,16 +616,6 @@ export async function resolveProps(
 	const named = (key: string): boolean =>
 		partialApplies && (only.size === 0 || only.has(key)) && !except.has(key);
 
-	const out: Record<string, unknown> = {};
-	const deferred: Record<string, string[]> = {};
-	const rescued: string[] = [];
-	const rescuedErrors: RescuedError[] = [];
-	const merged: string[] = [];
-	const deepMerged: string[] = [];
-	const prepended: string[] = [];
-	const matched: string[] = [];
-	const cached: Record<string, OncePropMeta> = {};
-	const cursors: Record<string, ScrollPropMeta> = {};
 	const mergeIntent = partial?.mergeIntent ?? "append";
 
 	/**
@@ -606,8 +625,12 @@ export async function resolveProps(
 	 * writes `{ total: () => countOrders() }` and expects the number, not the
 	 * function. A promise is awaited for the same reason.
 	 */
-	const emit = async (key: string, value: unknown): Promise<void> => {
-		out[key] = isThunk(value) ? await value() : await value;
+	const emit = async (
+		acc: Accumulators,
+		key: string,
+		value: unknown,
+	): Promise<void> => {
+		acc.out[key] = isThunk(value) ? await value() : await value;
 	};
 
 	/**
@@ -617,16 +640,20 @@ export async function resolveProps(
 	 * deferred announcement — so a wrapper around it knows whether labelling it
 	 * would tell the client about something that is not there.
 	 */
-	const take = async (key: string, raw: unknown): Promise<boolean> => {
+	const take = async (
+		acc: Accumulators,
+		key: string,
+		raw: unknown,
+	): Promise<boolean> => {
 		if (isOnceProp(raw)) {
 			const cacheKey = raw.onceKey ?? key;
 			// Stated whether or not the value is sent: the client needs the terms
 			// to know its own copy is still usable.
-			cached[cacheKey] = { prop: key, expiresAt: expiryOf(raw, now) };
+			acc.cached[cacheKey] = { prop: key, expiresAt: expiryOf(raw, now) };
 			// The client only advertises a key while it holds a present, unexpired
 			// value, so we take it at its word — unless the prop forces a refresh.
 			if (exceptOnce.has(cacheKey) && !raw.fresh) return false;
-			return take(key, raw.value);
+			return take(acc, key, raw.value);
 		}
 
 		if (isScrollProp(raw)) {
@@ -639,37 +666,42 @@ export async function resolveProps(
 			// beside it must be replaced each time, never accumulated.
 			if (!reset.has(key)) {
 				const path = `${key}.data`;
-				if (mergeIntent === "prepend") prepended.push(path);
-				else merged.push(path);
-				if (raw.matchKey !== undefined) matched.push(`${path}.${raw.matchKey}`);
+				if (mergeIntent === "prepend") acc.prepended.push(path);
+				else acc.merged.push(path);
+				if (raw.matchKey !== undefined)
+					acc.matched.push(`${path}.${raw.matchKey}`);
 			}
 
 			if (deferring && raw.group !== undefined) {
-				const group = deferred[raw.group] ?? [];
+				const group = acc.deferred[raw.group] ?? [];
 				group.push(key);
-				deferred[raw.group] = group;
+				acc.deferred[raw.group] = group;
 				return true;
 			}
 
 			const value = isThunk(raw.value) ? await raw.value() : await raw.value;
 			// The cursor comes from the value the client is about to receive, so
 			// the two can never describe different pages.
-			cursors[key] = { ...(await raw.provider(value)), reset: reset.has(key) };
-			out[key] = value;
+			acc.cursors[key] = {
+				...(await raw.provider(value)),
+				reset: reset.has(key),
+			};
+			acc.out[key] = value;
 			return true;
 		}
 
 		if (isMergeProp(raw)) {
 			// Resolve what it wraps first: the inner prop decides whether anything
 			// is sent at all, and a merge label on an absent prop means nothing.
-			const sent = await take(key, raw.value);
+			const sent = await take(acc, key, raw.value);
 			// A prop the client asked to reset is deliberately left unlabeled, so
 			// the value replaces what it holds rather than combining with it.
 			if (sent && !reset.has(key)) {
-				if (raw.deep) deepMerged.push(key);
-				else if (raw.prependIntent) prepended.push(key);
-				else merged.push(key);
-				if (raw.matchKey !== undefined) matched.push(`${key}.${raw.matchKey}`);
+				if (raw.deep) acc.deepMerged.push(key);
+				else if (raw.prependIntent) acc.prepended.push(key);
+				else acc.merged.push(key);
+				if (raw.matchKey !== undefined)
+					acc.matched.push(`${key}.${raw.matchKey}`);
 			}
 			return sent;
 		}
@@ -677,7 +709,7 @@ export async function resolveProps(
 		if (isAlwaysProp(raw)) {
 			// Deliberately past the partial gate below: surviving `only`/`except`
 			// is the entire reason this wrapper exists.
-			await emit(key, raw.value);
+			await emit(acc, key, raw.value);
 			return true;
 		}
 
@@ -685,41 +717,77 @@ export async function resolveProps(
 			if (!named(key)) {
 				// Standard visit (or a partial that did not ask): announce the name
 				// so the client can fetch it, and do not run the resolver.
-				const group = deferred[raw.group] ?? [];
+				const group = acc.deferred[raw.group] ?? [];
 				group.push(key);
-				deferred[raw.group] = group;
+				acc.deferred[raw.group] = group;
 				return true;
 			}
 			if (!raw.rescue) {
-				out[key] = await raw.value();
+				acc.out[key] = await raw.value();
 				return true;
 			}
 			try {
-				out[key] = await raw.value();
+				acc.out[key] = await raw.value();
 				return true;
 			} catch (error) {
 				// `rescue` means one slow panel failing must not take the whole
 				// reload with it; the page renders its fallback instead. The error
 				// is kept for reporting, as upstream's `rescuedErrors`.
-				rescued.push(key);
-				rescuedErrors.push({ prop: key, error });
+				acc.rescued.push(key);
+				acc.rescuedErrors.push({ prop: key, error });
 				return false;
 			}
 		}
 
 		if (isOptionalProp(raw)) {
 			if (!named(key)) return false;
-			out[key] = await raw.value();
+			acc.out[key] = await raw.value();
 			return true;
 		}
 
 		if (partialApplies && !named(key)) return false;
-		await emit(key, raw);
+		await emit(acc, key, raw);
 		return true;
 	};
 
-	for (const [key, raw] of Object.entries(props)) {
-		await take(key, raw);
+	// Every prop resolves at once, as upstream's Promise.all does: a page with
+	// several slow props waits for the slowest, not for their sum. Each prop
+	// writes into its own accumulators, folded afterwards in key order, so the
+	// payload and its protocol lists never depend on which resolver won.
+	const parts = await Promise.all(
+		Object.entries(props).map(async ([key, raw]) => {
+			const acc = emptyAccumulators();
+			await take(acc, key, raw);
+			return acc;
+		}),
+	);
+	const {
+		out,
+		deferred,
+		rescued,
+		rescuedErrors,
+		merged,
+		deepMerged,
+		prepended,
+		matched,
+		cached,
+		cursors,
+	} = emptyAccumulators();
+	for (const part of parts) {
+		Object.assign(out, part.out);
+		for (const [group, keys] of Object.entries(part.deferred)) {
+			const names = deferred[group] ?? [];
+			names.push(...keys);
+			deferred[group] = names;
+		}
+		rescued.push(...part.rescued);
+		rescuedErrors.push(...part.rescuedErrors);
+		merged.push(...part.merged);
+		deepMerged.push(...part.deepMerged);
+		prepended.push(...part.prepended);
+		matched.push(...part.matched);
+		Object.assign(cached, part.cached);
+		Object.assign(cursors, part.cursors);
 	}
 
 	return {

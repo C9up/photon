@@ -14,6 +14,15 @@ import {
 	scroll,
 } from "../../src/props.js";
 
+/** A promise and the function that settles it. */
+function signal(): { promise: Promise<void>; resolve: () => void } {
+	let resolve = (): void => {};
+	const promise = new Promise<void>((settle) => {
+		resolve = settle;
+	});
+	return { promise, resolve };
+}
+
 /** Narrow away null/undefined without a `!` assertion (which lies to the compiler). */
 function defined<T>(value: T | null | undefined): T {
 	if (value == null) throw new Error("expected a defined value");
@@ -419,6 +428,55 @@ describe("photon > lazy props", () => {
 			except: [],
 		});
 		expect(out.props).toEqual({ perms: ["edit"] });
+	});
+
+	it("starts every lazy prop before any of them settles, as upstream's Promise.all", async () => {
+		const started: string[] = [];
+		const gate = signal();
+		const slow = (name: string) => async () => {
+			started.push(name);
+			await gate.promise;
+			return name;
+		};
+		const pending = resolveProps(
+			{ a: slow("a"), b: slow("b"), c: slow("c") },
+			"P",
+		);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		// One after the other, only `a` would have started by now.
+		expect(started).toEqual(["a", "b", "c"]);
+		gate.resolve();
+		expect((await pending).props).toEqual({ a: "a", b: "b", c: "c" });
+	});
+
+	it("keeps the key order of props and labels when a later prop settles first", async () => {
+		const second = signal();
+		// `first` settles only after `second`: a resolver that ran props one at a
+		// time would never get there, so give up rather than hang.
+		const first = async () => {
+			await Promise.race([
+				second.promise,
+				new Promise((_, reject) =>
+					setTimeout(() => reject(new Error("second never started")), 200),
+				),
+			]);
+			return [1];
+		};
+		const out = await resolveProps(
+			{
+				first: merge(first),
+				later: defer(() => "x", "panels"),
+				second: merge(async () => {
+					second.resolve();
+					return [2];
+				}),
+				last: defer(() => "y", "panels"),
+			},
+			"P",
+		);
+		expect(Object.keys(out.props)).toEqual(["first", "second"]);
+		expect(out.extras.mergeProps).toEqual(["first", "second"]);
+		expect(out.extras.deferredProps).toEqual({ panels: ["later", "last"] });
 	});
 });
 
