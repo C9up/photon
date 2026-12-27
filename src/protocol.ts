@@ -15,6 +15,7 @@ import {
 	shouldReloadForAssetVersion,
 } from "./requestInfo.js";
 import { readResponseHeader } from "./requestSecurity.js";
+import { toJson } from "./toJson.js";
 
 /** Keep the session's flash messages for one more request, when it has them. */
 function reflashSession(ctx: unknown): void {
@@ -198,12 +199,6 @@ export function finishVisit(
 		setStatus.call(res, 303);
 	}
 	return false;
-}
-
-/** A value as the client receives it: through JSON, `toJSON()` and all. */
-function toJson(value: unknown): unknown {
-	const text = JSON.stringify(value);
-	return text === undefined ? undefined : JSON.parse(text);
 }
 
 function isJsonObject(value: unknown): value is Record<string, unknown> {
