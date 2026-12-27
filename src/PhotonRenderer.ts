@@ -268,6 +268,8 @@ export class PhotonRenderer {
 	#config: PhotonConfig;
 	#ssrModule?: SsrModule;
 	#manifest?: Record<string, unknown>;
+	/** The entry's files, read from the manifest once: a page names the same ones. */
+	#builtAssets?: { css: string[]; js: string[] };
 	/** Memoised asset fingerprint — the manifest does not change at runtime. */
 	#cachedVersion?: string;
 	#isDev: boolean;
@@ -543,6 +545,7 @@ export class PhotonRenderer {
 				);
 			}
 			this.#manifest = manifest;
+			this.#builtAssets = undefined;
 		} catch (err) {
 			// Re-throw structured Photon errors unchanged so callers
 			// see the precise code (E_PHOTON_INVALID_CONFIG /
@@ -868,26 +871,26 @@ export class PhotonRenderer {
 			};
 		}
 
-		// Production: read from manifest
-		const base = this.#assetsUrl();
 		if (!this.#manifest) {
-			return { css: [], js: [`${base}/client.js`] };
+			return { css: [], js: [`${this.#assetsUrl()}/client.js`] };
 		}
+		this.#builtAssets ??= this.#readBuiltAssets(this.#manifest);
+		return this.#builtAssets;
+	}
 
-		const entry = resolveManifestEntry(
-			this.#manifest,
-			this.#config.entryClient,
-		);
+	/** What the production build wrote for the entry, and for what it imports. */
+	#readBuiltAssets(manifest: Record<string, unknown>): {
+		css: string[];
+		js: string[];
+	} {
+		const base = this.#assetsUrl();
+		const entry = resolveManifestEntry(manifest, this.#config.entryClient);
 		if (entry) {
-			const js = collectManifestAssets(
-				this.#manifest,
-				this.#config.entryClient,
-				"js",
-			)
+			const js = collectManifestAssets(manifest, this.#config.entryClient, "js")
 				.map((f) => `${base}/${f}`)
 				.filter((u) => isSafeUrl(u) && !u.includes(".."));
 			const css = collectManifestAssets(
-				this.#manifest,
+				manifest,
 				this.#config.entryClient,
 				"css",
 			)
@@ -897,13 +900,13 @@ export class PhotonRenderer {
 		}
 
 		// Backward-compatible fallback for older manifest shapes.
-		const css = Object.entries(this.#manifest)
+		const css = Object.entries(manifest)
 			.filter(([key]) => key.endsWith(".css"))
 			.flatMap(([, files]) => (Array.isArray(files) ? stringsOf(files) : []))
 			.map((f) => `${base}/${f}`)
 			.filter((u) => isSafeUrl(u) && !u.includes(".."));
 
-		const js = Object.entries(this.#manifest)
+		const js = Object.entries(manifest)
 			.filter(
 				([key]) =>
 					key.endsWith(".js") || key.endsWith(".tsx") || key.endsWith(".vue"),
