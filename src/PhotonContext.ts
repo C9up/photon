@@ -179,20 +179,28 @@ export function createPhotonContext(
 		...(flashProvider ? { flash: await flashProvider() } : {}),
 	});
 
+	const pageInput = async (props: Record<string, unknown>) => {
+		// Shared props are the base; per-call props win on key conflicts.
+		const shared = await resolveShared(sharedEntries);
+		return {
+			props: { ...shared, ...props },
+			options: {
+				// A props request resolves against the partial it asks for; a first
+				// visit gets the full set.
+				partial: info.isPhotonRequest ? info.partial : undefined,
+				sharedKeys: Object.keys(shared),
+				flags: resolvePageFlags,
+				requestContext,
+			},
+		};
+	};
+
 	const page = async (
 		component: string,
 		props: Record<string, unknown> = {},
 	): Promise<PageProps> => {
-		// Shared props are the base; per-call props win on key conflicts.
-		const shared = await resolveShared(sharedEntries);
-		return renderer.buildPage(component, { ...shared, ...props }, url, {
-			// A props request resolves against the partial it asks for; a first
-			// visit gets the full set.
-			partial: info.isPhotonRequest ? info.partial : undefined,
-			sharedKeys: Object.keys(shared),
-			flags: resolvePageFlags,
-			requestContext,
-		});
+		const input = await pageInput(props);
+		return renderer.buildPage(component, input.props, url, input.options);
 	};
 
 	return {
@@ -246,17 +254,14 @@ export function createPhotonContext(
 			// One resolution, against the request: a props request is answered
 			// with the page object alone — no SSR, no HTML document — and a
 			// resolver the partial reload did not ask for never runs.
-			const built = await page(component, props);
-			if (!info.isPhotonRequest) {
-				return renderer.renderDocument(
-					built,
-					finalMeta,
-					requestContext,
-					viewProps,
-				);
-			}
-			const result = renderer.renderPageObject(built, finalMeta);
-			stampResponse(requestContext, result.headers);
+			const input = await pageInput(props);
+			const result = await renderer.answer(component, input.props, url, {
+				...input.options,
+				asJson: info.isPhotonRequest,
+				meta: finalMeta,
+				viewProps,
+			});
+			if (info.isPhotonRequest) stampResponse(requestContext, result.headers);
 			return result;
 		},
 	};

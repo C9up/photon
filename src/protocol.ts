@@ -131,13 +131,38 @@ export async function buildPageObject(
 	props: Record<string, unknown>,
 	options: PageObjectOptions,
 ): Promise<{ page: PageProps; rescuedErrors: readonly RescuedError[] }> {
+	const built = await buildLivePage(component, props, options);
+	built.page.props = copiedProps(built.page.props);
+	return built;
+}
+
+/** The props as the client receives them. */
+function copiedProps(props: Record<string, unknown>): Record<string, unknown> {
+	const copied = toJson(props);
+	return isJsonObject(copied) ? copied : {};
+}
+
+/**
+ * The same page with the application's own values as props, for a caller that
+ * writes it as JSON at once: `JSON.stringify` gives the text it would give of
+ * the copy, so making the copy is wasted. Anything that reads the props needs
+ * `buildPageObject`.
+ */
+export async function buildLivePage(
+	component: string,
+	props: Record<string, unknown>,
+	options: PageObjectOptions,
+): Promise<{ page: PageProps; rescuedErrors: readonly RescuedError[] }> {
 	const resolved = await resolveProps(props, component, options.partial);
 	const flags = options.flags ?? {};
 	const sharedKeys = options.sharedKeys ?? [];
-	const serialisedProps = toJson(resolved.props);
 	const page: PageProps = {
 		component,
-		props: isJsonObject(serialisedProps) ? serialisedProps : {},
+		// A prop named `toJSON` would have JSON call it: the copy settles that.
+		props:
+			typeof resolved.props.toJSON === "function"
+				? copiedProps(resolved.props)
+				: resolved.props,
 		url: options.url,
 		framework: options.framework,
 		version: options.version,

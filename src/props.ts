@@ -572,6 +572,17 @@ function emptyAccumulators(): Accumulators {
 	};
 }
 
+/** Whether a prop is sent as it is: no wrapper, no callback, no promise. */
+function isPlainValue(key: string, value: unknown): boolean {
+	// Assigning `__proto__` would change the prototype of the props.
+	if (key === "__proto__" || typeof value === "function") return false;
+	if (typeof value !== "object" || value === null) return true;
+	return (
+		kindOf(value) === undefined &&
+		typeof Reflect.get(value, "then") !== "function"
+	);
+}
+
 /**
  * Decide which props to send, then resolve them.
  *
@@ -754,13 +765,19 @@ export async function resolveProps(
 	// several slow props waits for the slowest, not for their sum. Each prop
 	// writes into its own accumulators, folded afterwards in key order, so the
 	// payload and its protocol lists never depend on which resolver won.
-	const parts = await Promise.all(
-		Object.entries(props).map(async ([key, raw]) => {
-			const acc = emptyAccumulators();
-			await take(acc, key, raw);
-			return acc;
-		}),
-	);
+	// A plain value has nothing to resolve: it needs neither.
+	const entries = Object.entries(props);
+	const plain = entries.map(([key, raw]) => isPlainValue(key, raw));
+	const parts = plain.includes(false)
+		? await Promise.all(
+				entries.map(async ([key, raw], index) => {
+					if (plain[index]) return undefined;
+					const acc = emptyAccumulators();
+					await take(acc, key, raw);
+					return acc;
+				}),
+			)
+		: [];
 	const {
 		out,
 		deferred,
@@ -773,7 +790,12 @@ export async function resolveProps(
 		cached,
 		cursors,
 	} = emptyAccumulators();
-	for (const part of parts) {
+	for (const [index, [key, raw]] of entries.entries()) {
+		const part = parts[index];
+		if (part === undefined) {
+			if (!partialApplies || named(key)) out[key] = raw;
+			continue;
+		}
 		Object.assign(out, part.out);
 		for (const [group, keys] of Object.entries(part.deferred)) {
 			const names = deferred[group] ?? [];

@@ -18,7 +18,7 @@ import {
 import type { PhotonMiddlewareContext } from "./PhotonMiddleware.js";
 import { isPhotonError } from "./photonError.js";
 import type { PropsProtocolExtras, PropsRequest } from "./props.js";
-import { buildPageObject } from "./protocol.js";
+import { buildLivePage, buildPageObject } from "./protocol.js";
 import { missingSecurityHeaders, resolveNonce } from "./requestSecurity.js";
 import { reportRescued } from "./rescue.js";
 import { type MetaTags, mergeMeta, serializeMetaTags } from "./seo/Meta.js";
@@ -184,6 +184,14 @@ export interface RootViewData {
 
 /** Writes a root view without a view engine. */
 export type RootViewRenderer = (data: RootViewData) => string | Promise<string>;
+
+/** What a request says of the page being built for it. */
+interface BuildPageOptions {
+	flags?: PageFlags | (() => Promise<PageFlags>);
+	sharedKeys?: readonly string[];
+	partial?: PropsRequest;
+	requestContext?: SsrRequestContext;
+}
 
 /**
  * The page object the client hydrates from.
@@ -628,12 +636,62 @@ export class PhotonRenderer {
 		component: string,
 		props: Record<string, unknown>,
 		url: string,
-		options: {
-			flags?: PageFlags | (() => Promise<PageFlags>);
-			sharedKeys?: readonly string[];
-			partial?: PropsRequest;
-			requestContext?: SsrRequestContext;
-		} = {},
+		options: BuildPageOptions = {},
+	): Promise<PageProps> {
+		return this.#build(buildPageObject, component, props, url, options);
+	}
+
+	/**
+	 * Answer a request with a page: the page object as JSON for a props request,
+	 * the HTML document otherwise.
+	 *
+	 * @internal `ctx.photon.render()` is the way in.
+	 */
+	async answer(
+		component: string,
+		props: Record<string, unknown>,
+		url: string,
+		options: BuildPageOptions & {
+			asJson: boolean;
+			meta?: MetaTags;
+			viewProps?: Record<string, unknown>;
+		},
+	): Promise<RenderResult> {
+		if (options.asJson) {
+			const page = await this.#build(
+				buildLivePage,
+				component,
+				props,
+				url,
+				options,
+			);
+			return this.renderPageObject(page, options.meta);
+		}
+		// The server component and the root view are handed the page: they get
+		// the copy. Without them the document only holds its text.
+		const pageIsRead =
+			this.#config.ssr?.enabled === true || this.#config.rootView !== undefined;
+		const page = await this.#build(
+			pageIsRead ? buildPageObject : buildLivePage,
+			component,
+			props,
+			url,
+			options,
+		);
+		return this.renderDocument(
+			page,
+			options.meta,
+			options.requestContext,
+			options.viewProps,
+		);
+	}
+
+	async #build(
+		build: typeof buildPageObject,
+		component: string,
+		props: Record<string, unknown>,
+		url: string,
+		options: BuildPageOptions,
 	): Promise<PageProps> {
 		// Unwrap the prop helpers on a first load too: it must see the same
 		// values a partial reload would, and an `optional()` resolver must stay
@@ -642,7 +700,7 @@ export class PhotonRenderer {
 			typeof options.flags === "function"
 				? await options.flags()
 				: (options.flags ?? {});
-		const built = await buildPageObject(component, props, {
+		const built = await build(component, props, {
 			url,
 			version: this.getVersion(),
 			framework: this.#config.framework,
@@ -666,12 +724,14 @@ export class PhotonRenderer {
 		requestContext?: SsrRequestContext,
 		viewProps?: Record<string, unknown>,
 	): Promise<RenderResult> {
-		const page = await this.buildPage(component, props, url, {
+		return this.answer(component, props, url, {
+			asJson: false,
 			flags,
 			sharedKeys,
 			requestContext,
+			meta,
+			viewProps,
 		});
-		return this.renderDocument(page, meta, requestContext, viewProps);
 	}
 
 	/**
@@ -942,23 +1002,23 @@ export class PhotonRenderer {
  * Uses Unicode escapes so JSON.parse() on the client still works.
  */
 function escapeScriptJson(json: string): string {
-	return json.replace(/[<>&\u2028\u2029]/g, (c) => {
-		switch (c) {
-			case "<":
-				return "\\u003c";
-			case ">":
-				return "\\u003e";
-			case "&":
-				return "\\u0026";
-			case "\u2028":
-				return "\\u2028";
-			case "\u2029":
-				return "\\u2029";
-			default:
-				return c;
-		}
-	});
+	let escaped = json;
+	// Looking for one character is far quicker than matching a set of them, and
+	// most pages hold few of these or none.
+	for (const [character, replacement] of SCRIPT_JSON_ESCAPES) {
+		if (escaped.includes(character))
+			escaped = escaped.replaceAll(character, replacement);
+	}
+	return escaped;
 }
+
+const SCRIPT_JSON_ESCAPES = [
+	["<", "\\u003c"],
+	[">", "\\u003e"],
+	["&", "\\u0026"],
+	["\u2028", "\\u2028"],
+	["\u2029", "\\u2029"],
+] as const;
 
 /** Escape a string for safe use in an HTML attribute. */
 function escapeAttr(str: string): string {
