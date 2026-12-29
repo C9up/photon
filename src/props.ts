@@ -150,12 +150,7 @@ export interface ScrollProp<T = unknown> {
 
 /** Any prop the resolver has to unwrap. */
 export type SpecialProp =
-	| AlwaysProp
-	| OptionalProp
-	| DeferProp
-	| MergeProp
-	| OnceProp
-	| ScrollProp;
+	AlwaysProp | OptionalProp | DeferProp | MergeProp | OnceProp | ScrollProp;
 
 export interface OnceOptions {
 	readonly key?: string;
